@@ -1,6 +1,6 @@
 # S.B.R.I.G.A.T.I.
 
-**S**istema **B**oot **R**apido per **I**nfotainment **G**en5W **A**ssurdamente **T**roppo **I**nchiodato
+**S**peedy **B**oot **R**escue for **I**nfotainment **G**en5W **A**nnoyingly **T**aking **I**nfinity *(Italian: "Hurry up!")*
 
 Reversible, guest-OS boot speed optimizations for Hyundai/Kia **Gen5W_L** head units (tested and fingerprinted against **Hyundai IONIQ 6 EU**, firmware `CE_E.EUR.S5W_L.001.001.260128`, `optUNECE=1`, `car_type=55`).
 
