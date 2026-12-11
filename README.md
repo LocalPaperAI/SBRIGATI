@@ -1,4 +1,6 @@
-# gen5w-fastboot
+# S.B.R.I.G.A.T.I.
+
+**S**istema **B**oot **R**apido per **I**nfotainment **G**en5W **A**ssurdamente **T**roppo **I**nchiodato
 
 Reversible, guest-OS boot speed optimizations for Hyundai/Kia **Gen5W_L** head units (tested and fingerprinted against **Hyundai IONIQ 6 EU**, firmware `CE_E.EUR.S5W_L.001.001.260128`, `optUNECE=1`, `car_type=55`).
 
@@ -37,15 +39,15 @@ See [docs/SAFETY_AND_RECOVERY.md](docs/SAFETY_AND_RECOVERY.md) before running `-
 
 ```bash
 # 1. Copy the repository to the head unit
-scp -P 2222 -r gen5w-fastboot sinon@192.168.68.150:/tmp/
+scp -P 2222 -r SBRIGATI sinon@192.168.68.150:/tmp/
 
 # 2. SSH in as root and preview every single change first (--dry-run writes nothing)
 ssh -p 2222 sinon@192.168.68.150
 sudo -i   # if not already root
-/tmp/gen5w-fastboot/install.sh --dry-run
+/tmp/SBRIGATI/install.sh --dry-run
 
 # 3. Install recommended --safe mode (Tier 1 + Tier 2)
-/tmp/gen5w-fastboot/install.sh
+/tmp/SBRIGATI/install.sh
 
 # Optional flags:
 #   --tier1                (UI/App layer only, zero systemd edits)
@@ -84,7 +86,7 @@ Paired back-to-back A/B benchmarks (3-run medians, full Tier 1–3 suite, untouc
 ## Repository Layout
 
 ```text
-gen5w-fastboot/
+SBRIGATI/
 ├── install.sh                         # POSIX /bin/sh live-patching installer (--tier1 | --safe | --full)
 ├── rollback.sh                        # 100% atomic restore from /rw_data/fastboot-backup/
 ├── config/
