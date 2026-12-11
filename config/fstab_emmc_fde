@@ -1,0 +1,14 @@
+tmpfs                /media               tmpfs      defaults              0  0
+tmpfs                /var/volatile        tmpfs      defaults              0  0
+smackfs              /sys/fs/smackfs      smackfs    smackfsdef=*          0  0
+/dev/mapper/log_data_enc  /log_data       ext4       defaults,noatime,noauto,journal_checksum 0 0
+/dev/mapper/rw_data_enc   /rw_data        ext4       defaults,noatime,noauto,journal_checksum 0 0
+/dev/mmcblk0p12      /Data/mnt-c          ext4       defaults,noatime,noauto,journal_checksum 0 0
+/dev/mmcblk0p12      /Data/mnt-wt         ext4       defaults,noatime,noauto,journal_checksum 0 0
+/dev/mmcblk0p14      /navi                ext4       ro,noatime,noauto,nouser,exec,suid 0 0
+/dev/mmcblk0p6       /vr                  ext4       ro,noatime,noauto,nouser,exec,suid 0 0
+/dev/mmcblk0p9       /update              ext4       defaults,noatime,noauto,journal_checksum 0 0
+/dev/mmcblk0p10      /voicememo           ext4       defaults,noatime,noauto,journal_checksum 0 0
+/dev/mmcblk0p13      /Data/mnt-backup     ext4       defaults,noatime,noauto,journal_checksum 0 0
+/dev/mmcblk0p15      /navi2               ext4       ro,noatime,noauto,nouser,exec,suid 0 0
+/dev/mmcblk0p17      /space               ext4       ro,noatime,noauto,nouser,exec,suid 0 0

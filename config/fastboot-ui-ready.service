@@ -1,0 +1,10 @@
+[Unit]
+Description=Fastboot UI Ready Gate (releases background daemons after Home renders)
+DefaultDependencies=no
+After=ApplicationLauncher.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=15
+ExecStart=/bin/sh -c 'i=0; eb=""; while [ $i -lt 50 ]; do eb=$(/bin/pidof early-background 2>/dev/null); [ -n "$eb" ] && break; sleep 0.03; i=$((i+1)); done; [ -z "$eb" ] && exit 0; i=0; while [ $i -lt 330 ] && kill -0 $eb 2>/dev/null; do sleep 0.03; i=$((i+1)); done; exit 0'

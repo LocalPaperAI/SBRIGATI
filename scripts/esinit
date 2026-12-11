@@ -1,0 +1,364 @@
+#!/bin/bash
+# Tier 3 (ADVANCED): Parallel early-boot /lib/systemd/esinit for Gen5W_L (CE_E.EUR.S5W_L.001.001.260128)
+echo -e "\n\nStart esinit...\n\n" > /dev/kmsg
+
+mount -t proc none /proc
+mount -t sysfs none /sys
+mount -t tmpfs tmpfs /run
+mount -t tmpfs tmpfs /tmp
+mkdir -p -m 0700 /run/wayland /run/user/root
+mkdir -p /run/dbus /tmp/fs_log
+
+ulimit -n 60000
+
+rd() { [ -r "$1" ] && read -r "$2" < "$1" || eval "$2="; }
+
+# 0. Prepare /tmp/passwd + /tmp/shadow immediately so dbus-daemon --session resolves UID 0 cleanly
+ln -sf /etc/shadow.Global /tmp/shadow
+rd /sys/module/micom/parameters/secure_console secure_console_mode
+if [ "$secure_console_mode" = "1" ]; then
+    rm -f /dev/ttyS2
+    : > /tmp/shells
+    cp /etc/passwd.secure /tmp/passwd
+else
+    : > /tmp/secure_console_disable
+    echo "/bin/sh" > /tmp/shells
+    cp /etc/passwd.legacy /tmp/passwd
+    [ -f /etc/esinit_agetty.sh ] && /etc/esinit_agetty.sh &
+fi
+
+# 1. Pipeline LUKS unlock -> mount independently per partition in parallel with unencrypted mounts, Smack & session D-Bus
+rd /sys/module/micom/parameters/optUNECE endFde
+if [ -z "$endFde" ]; then
+    RW_PART=mmcblk0p10
+    [ -f /etc/partition_fstab.new ] && RW_PART=mmcblk0p11
+    /usr/sbin/cryptsetup -v isLuks "/dev/${RW_PART}" >/dev/null 2>&1 && endFde="1" || endFde="0"
+    echo "$endFde" > /sys/module/micom/parameters/optUNECE 2>/dev/null || true
+fi
+
+if [ "$endFde" = "1" ]; then
+    echo "[FDE] ***** FDE Start!!!" > /dev/kmsg
+    echo "FDE SUPPORT: Yes" > /dev/kmsg
+    (
+        echo "[Security][FDE] /etc/fde_test_v2.sh ** Start" > /dev/kmsg
+        if [ ! -e /dev/mapper/rw_data_enc ]; then
+            echo "1234" | /usr/sbin/cryptsetup luksOpen /dev/mmcblk0p11 rw_data_enc >/dev/null 2>&1 || /etc/fde_test_v2.sh
+        fi
+        echo "[FDE] ***** FDE Complete!!!" > /dev/kmsg
+        echo "[eMMC] ***** eMMC FDE Check and Recovery Start!!!" > /dev/kmsg
+        mount -t ext4 -o rw,noatime,journal_checksum /dev/mapper/rw_data_enc /rw_data >/dev/null 2>&1 || \
+            /etc/fsck_rw_partitions_v2_fde.sh
+        if [ ! -d /rw_data/app_data ] && [ -f /etc/mango-rwdata.tar.gz ]; then
+            tar xf /etc/mango-rwdata.tar.gz -C /rw_data >/dev/null 2>&1 && sync
+        fi
+        echo "*** Last Shutdown 0 (fast-journal)" > /tmp/fs_log/fsck.log
+        echo "[eMMC] ***** eMMC FDE Check and Recovery Complete!!!" > /dev/kmsg
+    ) &
+    pid_rw=$!
+    # Unlock + mount /log_data asynchronously at idle I/O priority so /rw_data always wins eMMC bandwidth
+    (
+        /usr/bin/ionice -c 3 -p $$ >/dev/null 2>&1 || true
+        /usr/bin/renice +10 -p $$ >/dev/null 2>&1 || true
+        if [ ! -e /dev/mapper/log_data_enc ]; then
+            echo "1234" | /usr/sbin/cryptsetup luksOpen /dev/mmcblk0p8 log_data_enc >/dev/null 2>&1 || /etc/fde_test_v2.sh
+        fi
+        mount -t ext4 -o rw,noatime,journal_checksum /dev/mapper/log_data_enc /log_data >/dev/null 2>&1 || \
+            { /sbin/fsck.ext4 -fy /dev/mapper/log_data_enc >/tmp/fs_log/log_data_enc.log 2>&1; \
+              mount -t ext4 -o rw,noatime,journal_checksum /dev/mapper/log_data_enc /log_data >/dev/null 2>&1; }
+    ) &
+    pid_log=$!
+else
+    pid_rw=""
+    pid_log=""
+fi
+
+(
+    mount -t ext4 -o ro,noatime /dev/mmcblk0p14 /navi >/dev/null 2>&1 &
+    mount -t ext4 -o rw,noatime,journal_checksum /dev/mmcblk0p12 /Data/mnt-wt >/dev/null 2>&1 && \
+        mount --bind /Data/mnt-wt /Data/mnt-c >/dev/null 2>&1 &
+    wait
+) &
+pid_unenc=$!
+
+(
+    mount -t smackfs smackfs /smack >/dev/null 2>&1 || true
+    [ -e /smack/netlabel ] && {
+        echo '0.0.0.0/0 @' > /smack/netlabel 2>/dev/null || true
+        echo '127.0.0.1 -CIPSO' > /smack/netlabel 2>/dev/null || true
+    }
+    /sbin/smackctl apply >/dev/null 2>&1 || true
+    [ -e /dev/i2c-1 ] && /sbin/chsmack -L -a "System::i2c-1" /dev/i2c-1 2>/dev/null
+    [ -e /dev/ttyIAP20 ] && /sbin/chsmack -L -a "System::iap20" /dev/ttyIAP20 2>/dev/null
+    [ -e /dev/mfd-iap2 ] && /sbin/chsmack -L -a "System::iap20" /dev/mfd-iap2 2>/dev/null
+    [ -e /dev/i2c-0 ] && /sbin/chsmack -L -a "System::rvmsvmcamera" /dev/i2c-0 2>/dev/null
+    [ -e /dev/i2c-5 ] && /sbin/chsmack -L -a "System::rvmsvmcamera" /dev/i2c-5 2>/dev/null
+    [ -e /dev/i2c-6 ] && /sbin/chsmack -L -a "System::indoorcamera" /dev/i2c-6 2>/dev/null
+    [ -e /dev/ttyS1 ] && /sbin/chsmack -L -a "System::micominterface" /dev/ttyS1 2>/dev/null
+    [ -e /dev/ttyS0 ] && /sbin/chsmack -L -a "System::bluetooth" /dev/ttyS0 2>/dev/null
+    # Preserve SINON SMACK permissive override
+    [ -e /smack/bringup-switch ] && echo "1" > /smack/bringup-switch 2>/dev/null || true
+    [ -e /sys/fs/smackfs/bringup-switch ] && echo "1" > /sys/fs/smackfs/bringup-switch 2>/dev/null || true
+    : > /run/.fastboot_smack_done
+) &
+pid_smack=$!
+
+(
+    export PATH=/usr/sbin:/sbin:/usr/bin:/bin
+    export LD_LIBRARY_PATH=/app/lib
+    export HOME=/root
+    _addr=$(/usr/bin/dbus-daemon --session --print-address --fork 2>/dev/null)
+    if [ -n "$_addr" ]; then
+        printf '%s\n' "$_addr" > /tmp/session_appmgr
+        printf 'DBUS_SESSION_BUS_ADDRESS=%s\n' "$_addr" > /tmp/session_appmgr.env
+    fi
+) &
+pid_dbus_sess=$!
+
+# 2. SPI validation + micom parameters (pure bash built-in, overlaps with FDE)
+COUNT=0
+: > /tmp/spi_validation_NOK
+if [ -f /sys/module/micom/parameters/spi_validation ]; then
+    while [ "$COUNT" -lt 10 ]; do
+        rd /sys/module/micom/parameters/spi_validation spi_validation
+        if [ "$spi_validation" = "1" ]; then
+            echo -e "[esinit] micom SPI info is OK\n" > /dev/kmsg
+            : > /tmp/spi_validation_OK
+            rm -f /tmp/spi_validation_NOK
+            break
+        fi
+        sleep 0.1
+        COUNT=$((COUNT+1))
+    done
+fi
+
+OEM_TYPE="KMC"
+rd /sys/module/micom/parameters/oem_type oem_type
+if [ -n "$oem_type" ]; then
+    [ "$oem_type" = "0" ] && OEM_TYPE="HMC" || OEM_TYPE="KMC"
+    : > "/tmp/oem_type_code_${OEM_TYPE}"
+fi
+
+CAR_STR=("LX2" "tmp1" "tmp2" "tmp3" "tmp4" "SK3" "DN8" "AC3" "SP2" "AE" "CD" "DE" "DL" "OS" "MQ4" "PD" "HM" "HCr" "CN7" "YB" "JA" "FB" "temp22" "BC3" "temp24" "RM1" "NQ5" "SU2r" "SG2" "CV1" "QLe" "CK" "IK" "KA4" "NX4" "TM" "OSPE" "LX2_20MY" "NE" "US4" "HM_21MY" "SP2_21MY" "BDPE" "CDPE" "SK3_22MY" "SP2_22MY" "DL3_22MY" "FB_22MY" "DE_22MY" "KA4_22MY" "YB_22MY" "JA_22MY" "LX2_22MY" "DN8_22MY" "LX2_PE" "CE" "MQ4_22MY" "HM_22MY" "TM_22MY" "CK_22MY" "BN7r" "QX_23MY" "tmp62" "CN7_22MY" "SK3_PE" "CD_22MY" "SP2_PE" "DE_PBV" "BL7r" "CD_CUV_PE" "TM_23MY" "AC3_PE" "BD_23MY" "IK_PE2" "CN7_PE" "NX4_23MY" "BC3_PE" "NQ5_24MY" "CD_25MY" "PDe_PE2" "JA_PE2" "BC3N_24MY" "US4_24MY" "YB_CUV_25MY" "SG2_PHEV_24MY" "AX" "SG2_25MY" "US4_HEV" "AC3_PE_25MY" "YB_CUV_PE2" "CD_CUV_PE2" "PDe_PE2_Pre_EU7" "CN7_PE_26MY")
+CAR_TYPE="NONE"
+rd /sys/module/micom/parameters/car_type car_type
+if [ -n "$car_type" ]; then
+    if [ "$car_type" -ge 0 ] 2>/dev/null && [ "$car_type" -lt "${#CAR_STR[@]}" ]; then
+        CAR_TYPE="${CAR_STR[$car_type]}"
+    fi
+    : > "/tmp/car_type_code_${CAR_TYPE}"
+fi
+
+rd /sys/module/micom/parameters/lcd_type lcd_type
+LCD_TYPE="1920"
+if [ -n "$lcd_type" ]; then
+    : > "/tmp/lcd_type_code_${lcd_type}"
+    if [ "$lcd_type" = "1" ] || [ "$lcd_type" = "5" ]; then LCD_TYPE="1280"; fi
+fi
+
+rd /sys/module/micom/parameters/product_id product_id
+if [ "${OEM_TYPE}" = "KMC" ]; then
+    if [ "${car_type:-0}" -ge 42 ] || [ "${car_type:-0}" -eq 26 ] || [ "${car_type:-0}" -eq 28 ] || [ "${car_type:-0}" -eq 29 ]; then
+        if ! { [ "${car_type:-0}" -eq 57 ] && [ "${product_id:-0}" -le 2 ]; }; then
+            OEM_TYPE="NEWKMC"
+        fi
+    fi
+elif [ "${OEM_TYPE}" = "HMC" ]; then
+    if [ "${car_type:-0}" -eq 32 ] || [ "${car_type:-0}" -eq 73 ]; then
+        :
+    elif [ "${car_type:-0}" -eq 55 ] || [ "${car_type:-0}" -eq 60 ] || [ "${car_type:-0}" -eq 70 ] || [ "${car_type:-0}" -eq 71 ] || [ "${car_type:-0}" -eq 74 ] || [ "${car_type:-0}" -eq 76 ] || [ "${car_type:-0}" -ge 79 ]; then
+        OEM_TYPE="2022NEWHMC"
+    else
+        OEM_TYPE="NEWHMC"
+    fi
+fi
+
+# 3. Launch Weston at high priority + hardware EarlyCamera immediately
+ln -sf "/etc/xdg/weston/weston_${LCD_TYPE}.ini" /tmp/weston.ini
+if [ -f "/app/share/SplashScreen/LOGO_${OEM_TYPE}_NA_NA_${LCD_TYPE}.png" ]; then
+    ln -sf "/app/share/SplashScreen/LOGO_${OEM_TYPE}_NA_NA_${LCD_TYPE}.png" /tmp/front_lcd.png
+else
+    ln -sf "/app/share/SplashScreen/LOGO_HMC_NA_NA_${LCD_TYPE}.png" /tmp/front_lcd.png
+fi
+export HOME="/etc/xdg/weston"
+export XDG_RUNTIME_DIR="/run/user/root"
+if [ -e /tmp/spi_validation_OK ]; then
+    (nice -n -10 /usr/bin/weston --tty=1; touch /tmp/weston.crash) > /dev/kmsg 2>&1 &
+fi
+/etc/cam_launch.sh "${car_type:-55}" &
+
+# 4. Remaining /tmp hardware flags & symlinks (runs in parallel with FDE)
+rd /sys/module/micom/parameters/eco_type eco_type
+ECO_TYPE="NA"
+case "$eco_type" in 1) ECO_TYPE="HEV";; 2) ECO_TYPE="PHEV";; 3) ECO_TYPE="EV";; 4) ECO_TYPE="FECV";; esac
+[ -n "$eco_type" ] && : > "/tmp/eco_type_code_${ECO_TYPE}"
+
+rd /sys/module/micom/parameters/optModem telematics
+TELEMATICS="NA"; [ "$telematics" = "1" ] && TELEMATICS="TELEMATICS"
+[ -n "$telematics" ] && : > "/tmp/telematics_code_${TELEMATICS}"
+
+rd /sys/module/micom/parameters/optMIC mic
+MIC="ONE"; [ "$mic" = "1" ] && MIC="TWO"
+[ -n "$mic" ] && : > "/tmp/optMIC_code_${MIC}"
+
+rd /sys/module/micom/parameters/optHWType hw_type
+[ -n "$hw_type" ] && : > "/tmp/hw_type_code_OLD"
+
+COUNTRY_STR=("KOREA" "USA" "CHINA" "GENERAL" "ME" "EU" "CANADA" "RUSSIA" "TURKEY" "NA" "BRAZIL" "JAPAN" "AU" "RUSSIA_UKRA" "NA" "PORTUGAL")
+COUNTRY="NONE"
+rd /sys/module/micom/parameters/country country
+if [ -n "$country" ] && [ "$country" -ge 0 ] 2>/dev/null && [ "$country" -lt "${#COUNTRY_STR[@]}" ]; then
+    COUNTRY="${COUNTRY_STR[$country]}"
+fi
+[ -n "$country" ] && : > "/tmp/country_code_${COUNTRY}"
+
+rd /sys/module/micom/parameters/navi_support navi
+case "$navi" in
+    1) : > /tmp/navi_support_code_yes ;;
+    0) : > /tmp/navi_support_code_no ;;
+    "") : > /tmp/navi_support_code_none ;;
+    *) : > "/tmp/navi_support_code_${navi}" ;;
+esac
+
+rd /sys/module/micom/parameters/hw_version hw_version
+[ -n "$hw_version" ] && : > "/tmp/hw_version_code_${hw_version}"
+rd /sys/module/micom/parameters/pcb_version pcb_version
+[ -n "$pcb_version" ] && : > "/tmp/pcb_version_code_${pcb_version}"
+rd /sys/module/micom/parameters/boot_reason boot_reason
+[ -n "$boot_reason" ] && : > "/tmp/boot_reason_code_${boot_reason}"
+
+if [ "${pcb_version}" = "11" ]; then
+    ln -sf /app/bin/vbtd-63 /tmp/vbtd
+    ln -sf /app/share/firmware/BCM20703A1_001.001.005.0449.0890.hcd /tmp/bt_patchram.hcd
+elif [ "${pcb_version}" = "12" ]; then
+    ln -sf /app/bin/vbtd-63 /tmp/vbtd
+    ln -sf /app/share/firmware/BCM20702A1_001.002.014.1535.1883.hcd /tmp/bt_patchram.hcd
+else
+    ln -sf /app/bin/vbtd-51 /tmp/vbtd
+    ln -sf /app/share/firmware/BCM4349B1_002.002.014.0197.0487.hcd /tmp/bt_patchram.hcd
+fi
+
+SOC_STEPPING=B1
+rd /proc/cmdline CMDLINE
+case "$CMDLINE" in *"ABL.hwver=50"*) SOC_STEPPING=A0 ;; esac
+echo "===== SOC_STEPPING : ${SOC_STEPPING} =====" > /tmp/soc_stepping.log
+if [ -f "/lib/firmware/dsp_fw_release.bin.${SOC_STEPPING}" ]; then
+    mkdir -p /tmp/firmware
+    ln -sf "/lib/firmware/dsp_fw_release.bin.${SOC_STEPPING}" /tmp/firmware/dsp_fw_release.bin
+fi
+
+rd /sys/module/micom/parameters/iptable_debug IPTABLE_DEBUG_MODE
+[ "$IPTABLE_DEBUG_MODE" = "1" ] && : > /tmp/iptable_debug.enabled || : > /tmp/iptable_debug.disabled
+
+if [ "$pcb_version" = "1" ]; then
+    ln -sf spidev2.0 /dev/spidevDMB
+    ln -sf ttyACM1 /dev/ttyGPS
+else
+    ln -sf spidev3.0 /dev/spidevDMB
+    ln -sf ttyS3 /dev/ttyGPS
+fi
+[ -e /dev/ttyGPS ] && /sbin/chsmack -L -a "System::GPS" /dev/ttyGPS 2>/dev/null
+[ -e /dev/spidevDMB ] && /sbin/chsmack -L -a "System::euradio" /dev/spidevDMB 2>/dev/null
+rm -f /dev/spidev2.0 /dev/i2c-2 /dev/i2c-8 /dev/i2c-9 /dev/i2c-10 /dev/i2c-11
+
+# Wait for /rw_data + Smack + session D-Bus + unencrypted mounts (/log_data finishes in parallel during systemd init)
+if [ -n "$pid_rw" ]; then
+    wait "$pid_rw"
+elif [ -f /etc/fsck_rw_partitions_v2.sh ]; then
+    echo "[eMMC] ***** eMMC Check and Recovery Start!!!" > /dev/kmsg
+    /etc/fsck_rw_partitions_v2.sh
+    echo "[eMMC] ***** eMMC Check and Recovery Complete!!!" > /dev/kmsg
+fi
+wait "$pid_unenc" "$pid_smack" "$pid_dbus_sess"
+
+if [ -f /run/.fastboot_smack_done ] && [ -f /rw_data/.fastboot_smack_v1 ]; then
+    : > /run/.fastboot_smack_all_done
+fi
+
+if [ "$endFde" = "1" ]; then
+    ln -sf /etc/fstab_emmc_fde /tmp/fstab
+    echo "[FDE] ***** use fstab for FDE" > /dev/kmsg
+else
+    ln -sf /etc/fstab_emmc /tmp/fstab
+    echo "[FDE] ***** use fstab for non FDE" > /dev/kmsg
+fi
+
+# Fast QML bind-mount stage for ioniqapp if installed (~8ms instead of ~270ms)
+if [ -d /rw_data/ioniqapp/qml ] && [ ! -f /rw_data/ioniqapp/disabled ]; then
+    mkdir -p /run/ioniqapp/qml
+    chmod 755 /run/ioniqapp /run/ioniqapp/qml
+    cp -f /rw_data/ioniqapp/qml/QMenuPageNoDrag.qml \
+          /rw_data/ioniqapp/qml/QHMI_HomeScreenMain_Advanced.qml /run/ioniqapp/qml/ 2>/dev/null || true
+    if [ -f /rw_data/ioniqapp/skip_confirm ]; then
+        for _cf in Screen_AppStandbyClock_Confirm_Profile.qml Screen_AppStandbyClock_Confirm.qml; do
+            if [ -f "/rw_data/ioniqapp/qml/$_cf" ]; then
+                sed -e 's/interval: 150/interval: 50/g' \
+                    -e 's/ticks === 10 || ticks === 16 || ticks === 22 || ticks === 30/(ticks >= 7 \&\& ticks % 2 === 0)/g' \
+                    -e 's/ticks >= 34/ticks >= 90/g' \
+                    "/rw_data/ioniqapp/qml/$_cf" > "/run/ioniqapp/qml/$_cf" 2>/dev/null || \
+                    cp -f "/rw_data/ioniqapp/qml/$_cf" "/run/ioniqapp/qml/$_cf" 2>/dev/null || true
+            fi
+        done
+    fi
+    /sbin/chsmack -a "_" /run/ioniqapp /run/ioniqapp/qml /run/ioniqapp/qml/*.qml 2>/dev/null || true
+    [ -f /run/ioniqapp/qml/QMenuPageNoDrag.qml ] && \
+        mount --bind /run/ioniqapp/qml/QMenuPageNoDrag.qml /app/share/AppHomeScreen/qml_eco3.0/component/QMenuPageNoDrag.qml 2>/dev/null || true
+    [ -f /run/ioniqapp/qml/QHMI_HomeScreenMain_Advanced.qml ] && \
+        mount --bind /run/ioniqapp/qml/QHMI_HomeScreenMain_Advanced.qml /app/share/AppHomeScreen/qml_eco3.0/HomeScreen/QHMI_HomeScreenMain_Advanced.qml 2>/dev/null || true
+    [ -f /run/ioniqapp/qml/Screen_AppStandbyClock_Confirm_Profile.qml ] && \
+        mount --bind /run/ioniqapp/qml/Screen_AppStandbyClock_Confirm_Profile.qml /app/share/AppStandbyClock/qml_eco3.0/Screen_AppStandbyClock_Confirm_Profile.qml 2>/dev/null || true
+    [ -f /run/ioniqapp/qml/Screen_AppStandbyClock_Confirm.qml ] && \
+        mount --bind /run/ioniqapp/qml/Screen_AppStandbyClock_Confirm.qml /app/share/AppStandbyClock/qml_eco3.0/Screen_AppStandbyClock_Confirm.qml 2>/dev/null || true
+fi
+
+# Warm hot boot binaries into page cache at idle I/O + CPU priority while systemd parses units
+(
+    /usr/bin/ionice -c 3 /usr/bin/nice -n 19 cat \
+        /app/bin/AppLauncher /app/bin/ApplicationManager /app/bin/AppHomeScreen \
+        /app/bin/AppStandbyClock /app/bin/UserProfileManager >/dev/null 2>&1
+) </dev/null >/dev/null 2>&1 &
+
+# Post-UI deferred housekeeping (waits until early-background exits or 10s failsafe)
+(
+    i=0
+    eb=""
+    while [ $i -lt 50 ]; do
+        eb=$(/bin/pidof early-background 2>/dev/null)
+        [ -n "$eb" ] && break
+        sleep 0.05
+        i=$((i+1))
+    done
+    i=0
+    while [ $i -lt 200 ] && [ -n "$eb" ] && kill -0 "$eb" 2>/dev/null; do
+        sleep 0.05
+        i=$((i+1))
+    done
+    echo 200 > /proc/sys/vm/dirty_expire_centisecs 2>/dev/null
+    echo 4 > /proc/sys/kernel/watchdog_thresh 2>/dev/null
+    mount -t ext4 -o ro,noatime /dev/mmcblk0p6 /vr 2>/dev/null &
+    mount -t ext4 -o defaults,noatime,journal_checksum /dev/mmcblk0p9 /update 2>/dev/null &
+    mount -t ext4 -o defaults,noatime,journal_checksum /dev/mmcblk0p10 /voicememo 2>/dev/null &
+    mount -t ext4 -o defaults,noatime,journal_checksum /dev/mmcblk0p13 /Data/mnt-backup 2>/dev/null &
+    mount -t ext4 -o ro,noatime /dev/mmcblk0p15 /navi2 2>/dev/null &
+    mount -t ext4 -o ro,noatime /dev/mmcblk0p17 /space 2>/dev/null &
+    if [ -w /sys/block/zram0/disksize ]; then
+        echo 1228M > /sys/block/zram0/disksize 2>/dev/null
+        /sbin/mkswap /dev/zram0 >/dev/null 2>&1
+        /sbin/swapon -p 1 /dev/zram0 >/dev/null 2>&1
+    fi &
+    [ -f /etc/setup_ecnr_engine_db.sh ] && /etc/setup_ecnr_engine_db.sh "${CAR_TYPE}" "${COUNTRY}" >/dev/null 2>&1 &
+    [ -f /etc/setup_ecnr_micgain_db.sh ] && /etc/setup_ecnr_micgain_db.sh "${CAR_TYPE}" "${COUNTRY}" >/dev/null 2>&1 &
+    [ -f /etc/set_isys_freq_with_file.sh ] && /etc/set_isys_freq_with_file.sh >/dev/null 2>&1 &
+    /sbin/modprobe xhci_pci >/dev/null 2>&1 &
+    /sbin/modprobe lgivi_qmi >/dev/null 2>&1 &
+    /sbin/modprobe fan >/dev/null 2>&1 &
+    [ -f /etc/esinit-modprobe.sh ] && /etc/esinit-modprobe.sh >/dev/null 2>&1 &
+    [ -f /etc/set_gps_ttyhook.sh ] && /etc/set_gps_ttyhook.sh >/dev/null 2>&1 &
+    [ -f /lib/systemd/kp.sh ] && /lib/systemd/kp.sh >/dev/null 2>&1 &
+    /etc/fsck_save_log.sh >/dev/null 2>&1 &
+    /sbin/tune2fs -i 1 /dev/mapper/rw_data_enc >/dev/null 2>&1 &
+    wait
+) </dev/null >/dev/null 2>&1 &
+
+exec /lib/systemd/systemd
+echo "[esinit] Systemd exited!!!"
+while true; do sleep 10000; done
