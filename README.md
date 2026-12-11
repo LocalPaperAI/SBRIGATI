@@ -2,7 +2,11 @@
 
 **S**peedy **B**oot **R**escue for **I**nfotainment **G**en5W **A**nnoyingly **T**aking **I**nfinity *(Italian: "Hurry up!")*
 
-Reversible, guest-OS boot speed optimizations for Hyundai/Kia **Gen5W_L** head units (tested and fingerprinted against **Hyundai IONIQ 6 EU**, firmware `CE_E.EUR.S5W_L.001.001.260128`, `optUNECE=1`, `car_type=55`).
+> [!WARNING]
+> **Tested on VM ONLY — NOT yet tested on a physical car.**
+> Every script, benchmark, and UI check in this repository was developed and verified exclusively inside a Gen5W_L QEMU/KVM virtual machine running an unmodified Hyundai IONIQ 6 EU firmware rootfs (`CE_E.EUR.S5W_L.001.001.260128`). Real-hardware numbers below are **estimates** derived from offline hardware DLT boot traces, not live vehicle tests. Proceed at your own risk — start with `--dry-run` and `--tier1` or `--safe`, and **do not** run `--full` unless you have hardware recovery options.
+
+Reversible, guest-OS boot speed optimizations for Hyundai/Kia **Gen5W_L** head units (developed and fingerprinted against **Hyundai IONIQ 6 EU**, firmware `CE_E.EUR.S5W_L.001.001.260128`, `optUNECE=1`, `car_type=55`).
 
 - **> 2.2× faster end-to-end boot** (and **2.7× faster guest OS boot**) measured in paired A/B benchmarks, projecting **~27.5s → ~7–10s** on real Apollo Lake hardware.
 - **Zero OEM binary patches** — uses stock `AppLauncher`'s native `/rw_data/applaunch-config.json`, `systemd` ordering, QML async loaders, and boot-script parallelization.
@@ -39,10 +43,10 @@ See [docs/SAFETY_AND_RECOVERY.md](docs/SAFETY_AND_RECOVERY.md) before running `-
 
 ```bash
 # 1. Copy the repository to the head unit
-scp -P 2222 -r SBRIGATI sinon@192.168.68.150:/tmp/
+scp -P 2222 -r SBRIGATI sinon@<car-ip>:/tmp/
 
 # 2. SSH in as root and preview every single change first (--dry-run writes nothing)
-ssh -p 2222 sinon@192.168.68.150
+ssh -p 2222 sinon@<car-ip>
 sudo -i   # if not already root
 /tmp/SBRIGATI/install.sh --dry-run
 
@@ -70,9 +74,9 @@ reboot
 
 ---
 
-## Summary of Measured Gains
+## Summary of Measured Gains (VM Only)
 
-Paired back-to-back A/B benchmarks (3-run medians, full Tier 1–3 suite, untouched kernel/initramfs):
+Paired back-to-back A/B benchmarks measured in a Gen5W_L QEMU/KVM VM (3-run medians, full Tier 1–3 suite, untouched kernel/initramfs — **not yet verified on a physical car**):
 
 | Metric | Stock (Power-Loss) | Fastboot | Speedup | Stock (Clean) | Fastboot | Speedup |
 |---|---:|---:|---:|---:|---:|---:|
@@ -103,6 +107,12 @@ SBRIGATI/
 │   └── Dbuslaunch.sh                  # Tier 3: Skip duplicate session D-Bus if started by esinit
 └── docs/
     ├── ARCHITECTURE.md                # Deep-dive into every optimization & firmware mechanism
-    ├── BENCHMARKS.md                  # Full paired A/B numbers & real IONIQ 6 DLT trace analysis
+    ├── BENCHMARKS.md                  # Full paired A/B VM numbers & offline IONIQ 6 DLT analysis
     └── SAFETY_AND_RECOVERY.md         # Risk matrix, Smack xattrs, rollback & Hyundai OTA guide
 ```
+
+---
+
+## License
+
+Licensed under the **GNU General Public License v3.0 (GPL-3.0)** — see [LICENSE](LICENSE). Provided **as-is**, without warranty of any kind.

@@ -1,5 +1,9 @@
 # Safety, Risk Analysis & Recovery Guide
 
+> [!WARNING]
+> **Tested on VM ONLY — NOT yet tested on a physical car.**
+> All testing was performed inside a Gen5W_L virtual machine. While every file change is guest-OS-only and designed to match the real unit, physical vehicle hardware (eMMC timing, Micom watchdog, `spi_validation`, `EarlyCamera`, kernel modules) can behave differently. Test at your own risk.
+
 Modifying a car infotainment unit requires care — Gen5W_L does **not** have A/B rootfs fallback slots on `/dev/mmcblk0p3`. This guide documents every risk and the safeguards built into `install.sh` and `rollback.sh`.
 
 ---
@@ -57,7 +61,7 @@ After updating to a new firmware release, verify `AppLauncher` and unit/QML comp
 ## 4. Rollback Procedure
 
 ```bash
-ssh -p 2222 sinon@192.168.68.150
+ssh -p 2222 sinon@<car-ip>
 sudo -i
 /rw_data/fastboot-backup/rollback.sh
 reboot

@@ -1,6 +1,9 @@
-# Benchmarks & Real-Car DLT Analysis
+# Benchmarks & Offline Hardware DLT Analysis
 
-## 1. Paired Back-to-Back A/B Benchmarks
+> [!WARNING]
+> **VM-Tested Only:** All A/B benchmarks below were measured inside a Gen5W_L QEMU/KVM virtual machine running an unmodified `CE_E.EUR.S5W_L.001.001.260128` rootfs. These optimizations have **not** yet been tested on a physical vehicle; Section 3 projections are estimates derived from offline IONIQ 6 hardware DLT traces.
+
+## 1. Paired Back-to-Back A/B Benchmarks (VM)
 
 All measurements were collected back-to-back (3 runs per configuration, identical host load `4.2–4.8`) against the unmodified `CE_E.EUR.S5W_L.001.001.260128` firmware rootfs with zero kernel, initramfs, or hypervisor changes.
 
